@@ -1,0 +1,107 @@
+version: '3.8'
+
+networks:
+  replication_mesh:
+    driver: bridge
+
+services:
+  postgres_primary:
+    image: postgres:16-alpine
+    container_name: postgres_primary
+    hostname: postgres_primary
+    environment:
+      POSTGRES_DB: inventory_db
+      POSTGRES_USER: postgres_admin
+      POSTGRES_PASSWORD: admin_password
+    volumes:
+      - ./scripts/setup_primary.sh:/docker-entrypoint-initdb.d/01_setup_primary.sh
+      - primary_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - replication_mesh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres_admin -d inventory_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  postgres_replica_1:
+    image: postgres:16-alpine
+    container_name: postgres_replica_1
+    hostname: postgres_replica_1
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      PRIMARY_HOST: postgres_primary
+      PRIMARY_PORT: 5432
+      STANDBY_APPLICATION_NAME: replica_1
+      REPLICATION_SLOT_NAME: replica_1_slot
+    entrypoint: ["/bin/sh", "/setup_replica.sh"]
+    volumes:
+      - ./scripts/setup_replica.sh:/setup_replica.sh
+      - replica_1_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+    networks:
+      - replication_mesh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres_admin -d inventory_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  postgres_replica_2:
+    image: postgres:16-alpine
+    container_name: postgres_replica_2
+    hostname: postgres_replica_2
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      PRIMARY_HOST: postgres_primary
+      PRIMARY_PORT: 5432
+      STANDBY_APPLICATION_NAME: replica_2
+      REPLICATION_SLOT_NAME: replica_2_slot
+    entrypoint: ["/bin/sh", "/setup_replica.sh"]
+    volumes:
+      - ./scripts/setup_replica.sh:/setup_replica.sh
+      - replica_2_data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+    networks:
+      - replication_mesh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres_admin -d inventory_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  inventory_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inventory_api
+    ports:
+      - "8000:8000"
+    environment:
+      PRIMARY_DB_URL: "postgresql://postgres_admin:admin_password@postgres_primary:5432/inventory_db"
+      REPLICA_1_DB_URL: "postgresql://postgres_admin:admin_password@postgres_replica_1:5432/inventory_db"
+      REPLICA_2_DB_URL: "postgresql://postgres_admin:admin_password@postgres_replica_2:5432/inventory_db"
+    depends_on:
+      postgres_primary:
+        condition: service_healthy
+      postgres_replica_1:
+        condition: service_healthy
+      postgres_replica_2:
+        condition: service_healthy
+    networks:
+      - replication_mesh
+
+volumes:
+  primary_data:
+  replica_1_data:
+  replica_2_data:
