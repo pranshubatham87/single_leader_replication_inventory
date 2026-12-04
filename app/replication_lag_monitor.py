@@ -34,7 +34,7 @@ class ReplicationLagMonitor:
     async def calculate_lsn_lag_bytes(higher_lsn: str, lower_lsn: str) -> int:
         pool = database_manager.get_primary_pool()
         async with pool.acquire() as connection:
-            diff_query = "SELECT pg_wal_lsn_diff($1::pg_lsn, $2::pg_lsn)::bigint;"
+            diff_query = "SELECT pg_wal_lsn_diff($1::text::pg_lsn, $2::text::pg_lsn)::bigint;"
             difference_bytes = await connection.fetchval(diff_query, higher_lsn, lower_lsn)
             return int(difference_bytes)
 
