@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replication Lab · Single-Leader Postgres</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo"></div>
+    <div>
+      <h1>Replication Lab</h1>
+      <p>Single-leader PostgreSQL streaming replication, live</p>
+    </div>
+  </div>
+  <div class="head-right">
+    <div id="conn" class="pill bad"><i></i><span>connecting…</span></div>
+    <button id="btn-lessons" class="ghost">Guided lessons</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============ CONTROLS ============ -->
+  <aside id="controls">
+    <section class="card">
+      <h2><span class="n">1</span> Population</h2>
+      <p class="hint">Insert users on the primary. Watch the WAL stream and row counts climb on each replica.</p>
+      <div class="btn-grid">
+        <button data-seed="1000">+1k</button>
+        <button data-seed="10000">+10k</button>
+        <button data-seed="100000">+100k</button>
+        <button data-seed="500000">+500k</button>
+      </div>
+      <div class="row">
+        <input id="seed-custom" type="number" min="1" max="1000000" placeholder="custom count">
+        <button id="seed-custom-btn">Add</button>
+      </div>
+      <button id="btn-reset" class="danger small">Delete all users</button>
+    </section>
+
+    <section class="card">
+      <h2><span class="n">2</span> Writes <em>(always go to the leader)</em></h2>
+      <label>Durability mode</label>
+      <div class="seg" id="seg-durability">
+        <button data-v="async" class="on" title="synchronous_commit=off · fastest, may lose data on crash">async</button>
+        <button data-v="sync" title="synchronous_commit=on · waits for standby WAL flush">sync</button>
+        <button data-v="semi_sync" title="synchronous_commit=remote_apply · waits until standby has APPLIED it">remote_apply</button>
+      </div>
+      <p id="dur-explain" class="hint"></p>
+      <div class="row">
+        <input id="user-id-write" type="number" min="1" placeholder="user id" value="1">
+        <button id="btn-write1">Write 1 user</button>
+      </div>
+      <div class="row">
+        <input id="burst-size" type="number" min="1" max="50000" value="500">
+        <button id="btn-burst">Write burst</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="n">3</span> Break replication</h2>
+      <p class="hint">Pauses WAL <b>replay</b> on a standby (<code>pg_wal_replay_pause</code>). WAL keeps arriving but isn't applied, so the replica serves old data.</p>
+      <div id="replica-toggles" class="toggles"></div>
+    </section>
+
+    <section class="card">
+      <h2><span class="n">4</span> Reads</h2>
+      <label>Routing strategy</label>
+      <select id="strategy">
+        <option value="round_robin">Replicas, round-robin (eventual)</option>
+        <option value="ryw">Replicas + read-your-writes (LSN token)</option>
+        <option value="primary">Primary only</option>
+      </select>
+      <p id="strat-explain" class="hint"></p>
+      <div class="row">
+        <input id="user-id-read" type="number" min="1" placeholder="user id" value="1">
+        <button id="btn-read">Fetch &amp; trace</button>
+      </div>
+      <label class="check"><input type="checkbox" id="use-token" checked> send last write's LSN as <code>X-Replication-LSN</code></label>
+      <div class="sep"></div>
+      <label>Hot keys <b id="hot-val">500</b> <span class="hint inline">(writes and reads concentrate on ids 1…N; small = more conflicts)</span></label>
+      <input id="hot" type="range" min="1" max="5000" value="500">
+      <label>Reads per second <b id="rps-val">400</b></label>
+      <input id="rps" type="range" min="50" max="3000" step="50" value="400">
+      <label>Writes per second <b id="wps-val">20</b></label>
+      <input id="wps" type="range" min="0" max="500" step="5" value="20">
+      <button id="btn-load" class="primary">▶ Start live workload</button>
+    </section>
+  </aside>
+
+  <!-- ============ STAGE ============ -->
+  <section id="stage-col">
+    <div class="stage-wrap card flush">
+      <canvas id="stage"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--wal)"></i>WAL record</span>
+        <span><i style="background:var(--write)"></i>write</span>
+        <span><i style="background:var(--fresh)"></i>fresh read</span>
+        <span><i style="background:var(--stale)"></i>stale read</span>
+        <span><i style="background:var(--fall)"></i>fallback to leader</span>
+      </div>
+    </div>
+
+    <div class="row3">
+      <section class="card">
+        <h2>Replication lag <em>(bytes of WAL not yet replayed)</em></h2>
+        <canvas id="lagchart" height="150"></canvas>
+      </section>
+      <section class="card">
+        <h2>Where did reads go?</h2>
+        <div id="dist"></div>
+        <div id="sim-summary" class="hint">Start the workload (or a read) to see routing.</div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Nodes <em>(live from the databases)</em></h2>
+      <div id="nodes" class="nodes"></div>
+    </section>
+  </section>
+
+  <!-- ============ INSIGHT ============ -->
+  <aside id="insight">
+    <section class="card">
+      <h2>Read path trace</h2>
+      <div id="trace" class="trace empty">Fetch a user to see exactly how the router picked a node, whether it waited for the replica, and whether it fell back to the leader.</div>
+    </section>
+    <section class="card">
+      <h2>Event log</h2>
+      <div id="log" class="log"></div>
+    </section>
+  </aside>
+</main>
+
+<!-- ============ LESSONS ============ -->
+<div id="lessons" class="drawer hidden">
+  <div class="drawer-head"><h2>Guided lessons</h2><button id="close-lessons" class="ghost">✕</button></div>
+  <div id="lesson-body"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

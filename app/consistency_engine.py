@@ -24,7 +24,7 @@ class ConsistencyEngine:
                     check_query = """
                         SELECT pg_wal_lsn_diff(
                             COALESCE(pg_last_wal_replay_lsn(), '0/0'), 
-                            $1::pg_lsn
+                            $1::text::pg_lsn
                         ) >= 0 AS has_caught_up;
                     """
                     has_caught_up = await connection.fetchval(check_query, target_lsn)

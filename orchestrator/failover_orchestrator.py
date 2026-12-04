@@ -50,7 +50,7 @@ class FailoverOrchestrator:
             else:
                 conn = await asyncpg.connect(dsn)
                 try:
-                    diff = await conn.fetchval("SELECT pg_wal_lsn_diff($1::pg_lsn, $2::pg_lsn);", node_lsn, highest_lsn)
+                    diff = await conn.fetchval("SELECT pg_wal_lsn_diff($1::text::pg_lsn, $2::text::pg_lsn);", node_lsn, highest_lsn)
                     if diff > 0:
                         highest_lsn = node_lsn
                         best_node = node_id

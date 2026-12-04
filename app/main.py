@@ -1,7 +1,11 @@
 import os
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, Response, status
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from app import lab
 from app.database_connection_manager import database_manager
 from app.replication_lag_monitor import replication_monitor
 from app.consistency_engine import consistency_engine
@@ -46,10 +50,17 @@ async def lifespan(app: FastAPI):
                 created_at TIMESTAMP WITH TIME ZONE DEFAULT clock_timestamp()
             );
         """)
+    await lab.ensure_schema(primary_pool)
     yield
     await database_manager.close_all_pools()
 
 app = FastAPI(title="Distributed Single-Leader Inventory Service", lifespan=lifespan)
+app.include_router(lab.router)
+app.mount("/ui", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")
+
+@app.get("/", include_in_schema=False)
+async def root():
+    return RedirectResponse("/ui/")
 
 @app.post("/items", status_code=status.HTTP_201_CREATED)
 async def create_catalog_item(item: InventoryItemCreate):
